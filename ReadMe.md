@@ -116,12 +116,6 @@ This app can be deployed on:
 
 ---
 
-## Author
-
-Machine Learning Engineer — Focused on building production-ready AI systems and real-world predictive models.
-
----
-
 ## Future Improvements
 
 * Domain-specific feature engineering
