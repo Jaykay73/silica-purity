@@ -86,13 +86,24 @@ ACID_TYPE_OPTIONS = [
     "Citric acid",
     "Acetic acid",
     "Oxalic acid",
-    "Phosphoric acid",
     "Mixed acid",
-    "None",
     "Unknown",
 ]
 
-EXAMPLE_ROWS = pd.DataFrame(
+ALKALI_TYPE_OPTIONS = [
+    "NaOH",
+    "KOH",
+    "NH4OH",
+    "Na2CO3",
+    "K2CO3",
+    "Mixed alkali",
+    "Unknown",
+]
+
+# =========================
+# EXAMPLE CSV TEMPLATES
+# =========================
+ACIDITY_EXAMPLE = pd.DataFrame(
     [
         {
             "Calcination Temp (°C)": 700.0,
@@ -121,219 +132,217 @@ EXAMPLE_ROWS = pd.DataFrame(
     ]
 )
 
-st.set_page_config(
-    page_title="Silica Purity Predictor",
-    page_icon="🧪",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
-
-MODEL_PATH = Path("best_simple_xgb.pkl")
-EXPECTED_COLUMNS = [
-    "Calcination Temp (°C)",
-    "Calcination Time (h)",
-    "Calcination Atmosphere",
-    "Acid Type",
-    "Acid Concentration (M)",
-    "Leaching Duration (min)",
-]
-
-ATMOSPHERE_OPTIONS = [
-    "Air",
-    "Oxygen",
-    "Nitrogen",
-    "Argon",
-    "Vacuum",
-    "Inert",
-    "Controlled",
-    "Unknown",
-]
-
-ACID_TYPE_OPTIONS = [
-    "HCl",
-    "HNO₃",
-    "H2SO4",
-    "Citric acid",
-    "Acetic acid",
-    "Oxalic acid",
-    "Phosphoric acid",
-    "Mixed acid",
-    "None",
-    "Unknown",
-]
-
-EXAMPLE_ROWS = pd.DataFrame(
+ALKALINITY_EXAMPLE = pd.DataFrame(
     [
         {
             "Calcination Temp (°C)": 700.0,
             "Calcination Time (h)": 2.0,
-            "Calcination Atmosphere": "Air",
-            "Acid Type": "HCl",
-            "Acid Concentration (M)": 1.0,
-            "Leaching Duration (min)": 60.0,
+            "Atmosphere": "Air",
+            "Alkali Type": "NaOH",
+            "Alkali Conc. (M)": 2.0,
+            "Leach Duration (min)": 120.0,
         },
         {
             "Calcination Temp (°C)": 650.0,
             "Calcination Time (h)": 3.0,
-            "Calcination Atmosphere": "Air",
-            "Acid Type": "Citric acid",
-            "Acid Concentration (M)": 0.5,
-            "Leaching Duration (min)": 90.0,
+            "Atmosphere": "Air",
+            "Alkali Type": "KOH",
+            "Alkali Conc. (M)": 1.5,
+            "Leach Duration (min)": 90.0,
         },
         {
             "Calcination Temp (°C)": 800.0,
             "Calcination Time (h)": 1.5,
-            "Calcination Atmosphere": "Nitrogen",
-            "Acid Type": "HNO₃",
-            "Acid Concentration (M)": 1.5,
-            "Leaching Duration (min)": 45.0,
+            "Atmosphere": "Nitrogen",
+            "Alkali Type": "Na2CO3",
+            "Alkali Conc. (M)": 1.0,
+            "Leach Duration (min)": 60.0,
         },
     ]
 )
 
 
+# ============================================================
+# STYLING
+# ============================================================
 def inject_css() -> None:
     st.markdown(
         """
         <style>
         :root {
-            --bg: #0b1020;
-            --bg-2: #111936;
-            --card: rgba(255,255,255,0.06);
-            --card-2: rgba(255,255,255,0.08);
-            --text: #edf2ff;
-            --muted: #a8b3cf;
+            --bg: #07111f;
+            --bg-soft: rgba(255,255,255,0.055);
+            --bg-softer: rgba(255,255,255,0.075);
+            --text: #f6f8ff;
+            --muted: #aeb8d6;
             --accent: #5eead4;
-            --accent-2: #7c3aed;
-            --border: rgba(255,255,255,0.12);
-            --good: #22c55e;
-            --warn: #f59e0b;
+            --accent-2: #8b5cf6;
+            --accent-3: #38bdf8;
+            --border: rgba(255,255,255,0.13);
+            --green: #22c55e;
+            --amber: #f59e0b;
+            --red: #ef4444;
         }
 
         .stApp {
             background:
-                radial-gradient(circle at top left, rgba(94,234,212,0.10), transparent 25%),
-                radial-gradient(circle at top right, rgba(124,58,237,0.12), transparent 30%),
-                linear-gradient(180deg, #08101f 0%, #0e1730 100%);
+                radial-gradient(circle at 10% 5%, rgba(94,234,212,0.14), transparent 26%),
+                radial-gradient(circle at 85% 0%, rgba(139,92,246,0.16), transparent 30%),
+                radial-gradient(circle at 50% 95%, rgba(56,189,248,0.10), transparent 30%),
+                linear-gradient(180deg, #07111f 0%, #0a1530 100%);
             color: var(--text);
         }
 
-        [data-testid="stHeader"] {
-            background: transparent;
-        }
+        [data-testid="stHeader"] { background: transparent; }
 
         [data-testid="stSidebar"] {
-            background: linear-gradient(180deg, rgba(9,14,27,0.95), rgba(17,25,54,0.95));
+            background: linear-gradient(180deg, rgba(7,17,31,0.98), rgba(11,22,45,0.98));
             border-right: 1px solid var(--border);
         }
 
         .hero {
-            padding: 1.5rem 1.5rem 1.2rem 1.5rem;
-            background: linear-gradient(135deg, rgba(94,234,212,0.10), rgba(124,58,237,0.13));
+            padding: 1.65rem 1.6rem;
+            border-radius: 28px;
             border: 1px solid var(--border);
-            border-radius: 24px;
-            box-shadow: 0 18px 50px rgba(0,0,0,0.18);
+            background:
+                linear-gradient(135deg, rgba(94,234,212,0.12), rgba(139,92,246,0.12)),
+                rgba(255,255,255,0.045);
+            box-shadow: 0 20px 60px rgba(0,0,0,0.22);
             margin-bottom: 1rem;
         }
 
+        .hero-kicker {
+            color: var(--accent);
+            font-weight: 700;
+            font-size: 0.88rem;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            margin-bottom: 0.45rem;
+        }
+
         .hero-title {
-            font-size: 2.2rem;
-            font-weight: 800;
-            line-height: 1.1;
-            margin-bottom: 0.3rem;
-            letter-spacing: -0.02em;
+            font-size: 2.45rem;
+            line-height: 1.05;
+            font-weight: 850;
+            letter-spacing: -0.045em;
+            margin-bottom: 0.45rem;
         }
 
         .hero-subtitle {
-            font-size: 1rem;
             color: var(--muted);
-            max-width: 60rem;
+            font-size: 1.02rem;
+            max-width: 72rem;
+            line-height: 1.55;
         }
 
-        .section-card {
-            background: var(--card);
+        .panel {
             border: 1px solid var(--border);
-            border-radius: 22px;
-            padding: 1rem 1rem 0.25rem 1rem;
-            box-shadow: 0 14px 36px rgba(0,0,0,0.15);
-            backdrop-filter: blur(10px);
+            border-radius: 24px;
+            background: var(--bg-soft);
+            padding: 1rem 1.05rem 0.55rem 1.05rem;
+            box-shadow: 0 18px 48px rgba(0,0,0,0.16);
+            backdrop-filter: blur(12px);
         }
 
         .metric-card {
-            background: linear-gradient(180deg, rgba(255,255,255,0.07), rgba(255,255,255,0.04));
             border: 1px solid var(--border);
-            border-radius: 20px;
+            border-radius: 22px;
+            background:
+                linear-gradient(180deg, rgba(255,255,255,0.075), rgba(255,255,255,0.038));
             padding: 1rem;
-            min-height: 115px;
+            min-height: 126px;
+            box-shadow: 0 12px 34px rgba(0,0,0,0.13);
         }
 
         .metric-label {
             color: var(--muted);
-            font-size: 0.95rem;
-            margin-bottom: 0.25rem;
+            font-size: 0.92rem;
+            margin-bottom: 0.4rem;
         }
 
         .metric-value {
             font-size: 2rem;
-            font-weight: 800;
+            line-height: 1.05;
+            font-weight: 850;
+            letter-spacing: -0.02em;
             color: var(--text);
-            line-height: 1;
         }
 
         .metric-note {
             color: var(--muted);
-            font-size: 0.86rem;
-            margin-top: 0.45rem;
+            font-size: 0.84rem;
+            margin-top: 0.5rem;
+            line-height: 1.35;
         }
 
-        .insight-box {
-            background: rgba(94,234,212,0.08);
-            border: 1px solid rgba(94,234,212,0.25);
+        .status-box {
+            padding: 0.85rem 1rem;
             border-radius: 18px;
-            padding: 0.95rem 1rem;
-            margin-top: 0.8rem;
+            border: 1px solid rgba(94,234,212,0.24);
+            background: rgba(94,234,212,0.08);
             color: var(--text);
+            margin: 0.75rem 0 1rem 0;
         }
 
         .warning-box {
-            background: rgba(245,158,11,0.09);
-            border: 1px solid rgba(245,158,11,0.28);
+            padding: 0.85rem 1rem;
             border-radius: 18px;
-            padding: 0.95rem 1rem;
-            margin-top: 0.8rem;
+            border: 1px solid rgba(245,158,11,0.26);
+            background: rgba(245,158,11,0.085);
             color: var(--text);
+            margin: 0.75rem 0 1rem 0;
+        }
+
+        .error-box {
+            padding: 0.85rem 1rem;
+            border-radius: 18px;
+            border: 1px solid rgba(239,68,68,0.30);
+            background: rgba(239,68,68,0.095);
+            color: var(--text);
+            margin: 0.75rem 0 1rem 0;
         }
 
         .small-note {
             color: var(--muted);
-            font-size: 0.88rem;
+            font-size: 0.9rem;
+            line-height: 1.45;
         }
 
         .pill {
             display: inline-block;
-            padding: 0.35rem 0.7rem;
+            padding: 0.35rem 0.72rem;
+            margin: 0 0.35rem 0.35rem 0;
             border-radius: 999px;
-            background: rgba(255,255,255,0.07);
             border: 1px solid var(--border);
+            background: rgba(255,255,255,0.065);
             color: var(--text);
             font-size: 0.82rem;
-            margin-right: 0.35rem;
-            margin-bottom: 0.35rem;
-        }
-
-        div[data-testid="stNumberInput"] input,
-        div[data-testid="stSelectbox"] div[data-baseweb="select"] > div,
-        div[data-testid="stTextInput"] input,
-        div[data-testid="stTextArea"] textarea {
-            border-radius: 14px !important;
         }
 
         .footer-note {
             color: var(--muted);
-            font-size: 0.85rem;
             text-align: center;
-            margin-top: 1rem;
-            padding-bottom: 1rem;
+            font-size: 0.84rem;
+            margin-top: 1.35rem;
+            padding-bottom: 1.1rem;
+        }
+
+        div[data-testid="stNumberInput"] input,
+        div[data-testid="stSelectbox"] div[data-baseweb="select"] > div,
+        div[data-testid="stFileUploader"],
+        div[data-testid="stTextInput"] input {
+            border-radius: 14px !important;
+        }
+
+        .stButton > button {
+            border-radius: 14px !important;
+            font-weight: 700 !important;
+            min-height: 3rem;
+        }
+
+        .stDownloadButton > button {
+            border-radius: 14px !important;
+            font-weight: 700 !important;
         }
         </style>
         """,
@@ -341,9 +350,12 @@ def inject_css() -> None:
     )
 
 
+# ============================================================
+# MODEL LOADING
+# ============================================================
 @st.cache_resource(show_spinner=False)
-def load_model(model_path: Path):
-    if not model_path.exists():
+def load_bundle(path: Path) -> Optional[dict]:
+    if not path.exists():
         return None
     return joblib.load(model_path)
 
