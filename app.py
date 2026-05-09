@@ -1,28 +1,46 @@
-import math
 from pathlib import Path
+from typing import Dict, List, Tuple, Optional
 
 import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-import math
-from pathlib import Path
-
-import joblib
-import numpy as np
-import pandas as pd
-import streamlit as st
+# ============================================================
+# SILICA PROCESS PREDICTION APP
+# Supports:
+# 1. Acidity-based model bundle
+# 2. Alkalinity-based model bundle
+#
+# Expected model files in same folder as app.py:
+# - acidity_silica_multi_output_models.pkl
+# - alkalinity_silica_multi_output_models.pkl
+#
+# Each bundle should be a dictionary with:
+# {
+#   "input_features": [...],
+#   "targets": [...],
+#   "models": {target_name: trained_pipeline, ...}
+# }
+# ============================================================
 
 st.set_page_config(
-    page_title="Silica Purity Predictor",
+    page_title="Silica Process Predictor",
     page_icon="🧪",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
 
-MODEL_PATH = Path("best_simple_xgb.pkl")
-EXPECTED_COLUMNS = [
+# =========================
+# FILE PATHS
+# =========================
+ACIDITY_MODEL_PATH = Path("acidity_silica_multi_output_models.pkl")
+ALKALINITY_MODEL_PATH = Path("alkalinity_silica_multi_output_models.pkl")
+
+# =========================
+# FEATURE SCHEMAS
+# =========================
+ACIDITY_FEATURES = [
     "Calcination Temp (°C)",
     "Calcination Time (h)",
     "Calcination Atmosphere",
@@ -31,13 +49,32 @@ EXPECTED_COLUMNS = [
     "Leaching Duration (min)",
 ]
 
+ALKALINITY_FEATURES = [
+    "Calcination Temp (°C)",
+    "Calcination Time (h)",
+    "Atmosphere",
+    "Alkali Type",
+    "Alkali Conc. (M)",
+    "Leach Duration (min)",
+]
+
+TARGET_DISPLAY_ORDER = [
+    "Final SiO₂ Purity (wt%)",
+    "SiO₂ Purity (wt%)",
+    "Silica Yield (%)",
+    "Particle Size (nm)",
+]
+
+# =========================
+# UI OPTIONS
+# =========================
 ATMOSPHERE_OPTIONS = [
     "Air",
     "Oxygen",
     "Nitrogen",
     "Argon",
-    "Vacuum",
     "Inert",
+    "Vacuum",
     "Controlled",
     "Unknown",
 ]
