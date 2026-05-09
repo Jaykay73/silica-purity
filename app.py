@@ -357,75 +357,18 @@ def inject_css() -> None:
 def load_bundle(path: Path) -> Optional[dict]:
     if not path.exists():
         return None
-    return joblib.load(model_path)
+    return joblib.load(path)
 
 
 @st.cache_data(show_spinner=False)
-def convert_df_to_csv(df: pd.DataFrame) -> bytes:
+def df_to_csv_bytes(df: pd.DataFrame) -> bytes:
     return df.to_csv(index=False).encode("utf-8")
 
 
-@st.cache_data(show_spinner=False)
-def example_csv_bytes() -> bytes:
-    return EXAMPLE_ROWS.to_csv(index=False).encode("utf-8")
-
-
-
-def validate_inputs(df: pd.DataFrame) -> list[str]:
-    errors: list[str] = []
-
-    missing = [col for col in EXPECTED_COLUMNS if col not in df.columns]
-    if missing:
-        errors.append(f"Missing required column(s): {', '.join(missing)}")
-
-    if not missing:
-        numeric_cols = [
-            "Calcination Temp (°C)",
-            "Calcination Time (h)",
-            "Acid Concentration (M)",
-            "Leaching Duration (min)",
-        ]
-        for col in numeric_cols:
-            if not pd.api.types.is_numeric_dtype(df[col]):
-                try:
-                    df[col] = pd.to_numeric(df[col], errors="coerce")
-                except Exception:
-                    errors.append(f"Column '{col}' must be numeric.")
-
-        if df[numeric_cols].isna().any().any():
-            bad_cols = df[numeric_cols].columns[df[numeric_cols].isna().any()].tolist()
-            errors.append(
-                "Some numeric values are invalid or empty in: " + ", ".join(bad_cols)
-            )
-
-        if (df["Calcination Temp (°C)"] < 0).any():
-            errors.append("Calcination temperature cannot be negative.")
-        if (df["Calcination Time (h)"] <= 0).any():
-            errors.append("Calcination time must be greater than 0.")
-        if (df["Acid Concentration (M)"] < 0).any():
-            errors.append("Acid concentration cannot be negative.")
-        if (df["Leaching Duration (min)"] <= 0).any():
-            errors.append("Leaching duration must be greater than 0.")
-
-    return errors
-
-
-
-def classify_prediction(value: float) -> tuple[str, str]:
-    if value >= 98:
-        return "High purity", "Excellent predicted purity level."
-    if value >= 95:
-        return "Moderate-to-high purity", "Promising purity range with room for process optimization."
-    return "Lower purity", "Consider revisiting calcination and acid leaching conditions."
-
-
-
-def calculate_process_severity(temp_c: float, time_h: float) -> float:
-    return float(temp_c * time_h)
-
-
-
-def render_metric_card(label: str, value: str, note: str) -> None:
+# ============================================================
+# UTILS
+# ============================================================
+def render_metric_card(label: str, value: str, note: str = "") -> None:
     st.markdown(
         f"""
         <div class='metric-card'>
@@ -438,58 +381,139 @@ def render_metric_card(label: str, value: str, note: str) -> None:
     )
 
 
-
-def build_single_input_df(
-    temp_c: float,
-    time_h: float,
-    atmosphere: str,
-    acid_type: str,
-    acid_concentration: float,
-    leaching_duration: float,
-) -> pd.DataFrame:
-    return pd.DataFrame(
-        [
-            {
-                "Calcination Temp (°C)": temp_c,
-                "Calcination Time (h)": time_h,
-                "Calcination Atmosphere": atmosphere,
-                "Acid Type": acid_type,
-                "Acid Concentration (M)": acid_concentration,
-                "Leaching Duration (min)": leaching_duration,
-            }
-        ]
-    )
+def get_process_config(process_type: str) -> dict:
+    if process_type == "Acidity-based process":
+        return {
+            "path": ACIDITY_MODEL_PATH,
+            "features": ACIDITY_FEATURES,
+            "example": ACIDITY_EXAMPLE,
+            "template_name": "acidity_silica_template.csv",
+            "result_name": "acidity_silica_predictions.csv",
+            "label": "Acidity",
+        }
+    return {
+        "path": ALKALINITY_MODEL_PATH,
+        "features": ALKALINITY_FEATURES,
+        "example": ALKALINITY_EXAMPLE,
+        "template_name": "alkalinity_silica_template.csv",
+        "result_name": "alkalinity_silica_predictions.csv",
+        "label": "Alkalinity",
+    }
 
 
+def sorted_targets(bundle: dict) -> List[str]:
+    targets = list(bundle.get("models", {}).keys())
+    ordered = [target for target in TARGET_DISPLAY_ORDER if target in targets]
+    remaining = [target for target in targets if target not in ordered]
+    return ordered + remaining
 
-def render_sidebar() -> str:
-    st.sidebar.markdown("## Navigation")
-    mode = st.sidebar.radio(
-        "Choose a mode",
-        options=["Single prediction", "Batch prediction"],
-        index=0,
-    )
 
-    st.sidebar.markdown("---")
-    st.sidebar.markdown("### Required Inputs")
-    for col in EXPECTED_COLUMNS:
-        st.sidebar.markdown(f"- {col}")
+def display_target_name(target: str) -> str:
+    if "Purity" in target:
+        return "SiO₂ Purity"
+    if "Yield" in target:
+        return "Silica Yield"
+    if "Particle" in target:
+        return "Particle Size"
+    return target
 
-    st.sidebar.markdown("---")
-    st.sidebar.caption(
-        "Enter one experiment manually or upload a CSV file to score multiple experiments at once."
-    )
-    return mode
 
+def display_unit(target: str) -> str:
+    if "Purity" in target or "Yield" in target:
+        return "%"
+    if "Particle" in target:
+        return "nm"
+    return ""
+
+
+def format_prediction(target: str, value: float) -> str:
+    unit = display_unit(target)
+    if unit:
+        return f"{value:.2f} {unit}"
+    return f"{value:.2f}"
+
+
+def prediction_note(target: str, value: float) -> str:
+    if "Purity" in target:
+        if value >= 98:
+            return "Excellent predicted purity"
+        if value >= 92:
+            return "Good predicted purity"
+        if value >= 85:
+            return "Moderate predicted purity"
+        return "Lower predicted purity"
+
+    if "Yield" in target:
+        if value >= 80:
+            return "High predicted recovery"
+        if value >= 60:
+            return "Moderate predicted recovery"
+        return "Lower predicted recovery"
+
+    if "Particle" in target:
+        if value <= 50:
+            return "Fine particle range"
+        if value <= 150:
+            return "Moderate particle range"
+        return "Coarser particle range"
+
+    return "Prediction generated"
+
+
+def predict_all_targets(bundle: dict, input_df: pd.DataFrame) -> Dict[str, float]:
+    predictions = {}
+    models = bundle.get("models", {})
+
+    for target in sorted_targets(bundle):
+        model = models[target]
+        pred = float(model.predict(input_df)[0])
+        predictions[target] = pred
+
+    return predictions
+
+
+def validate_input_df(df: pd.DataFrame, required_features: List[str]) -> List[str]:
+    errors: List[str] = []
+
+    missing = [col for col in required_features if col not in df.columns]
+    if missing:
+        errors.append("Missing required column(s): " + ", ".join(missing))
+        return errors
+
+    numeric_features = [
+        col for col in required_features
+        if any(token in col for token in ["Temp", "Time", "Conc", "Duration"])
+    ]
+
+    for col in numeric_features:
+        converted = pd.to_numeric(df[col], errors="coerce")
+        if converted.isna().any():
+            errors.append(f"Column '{col}' contains invalid numeric values.")
+        else:
+            df[col] = converted
+
+    non_negative_cols = [col for col in numeric_features if "Temp" not in col]
+    for col in non_negative_cols:
+        if col in df.columns and pd.to_numeric(df[col], errors="coerce").le(0).any():
+            errors.append(f"Column '{col}' must be greater than 0.")
+
+    temp_cols = [col for col in numeric_features if "Temp" in col]
+    for col in temp_cols:
+        if col in df.columns and pd.to_numeric(df[col], errors="coerce").lt(0).any():
+            errors.append(f"Column '{col}' cannot be negative.")
+
+    return errors
 
 
 def render_hero() -> None:
     st.markdown(
         """
         <div class='hero'>
-            <div class='hero-title'>Silica Purity Predictor</div>
+            <div class='hero-kicker'>AI-assisted silica process estimation</div>
+            <div class='hero-title'>Silica Process Predictor</div>
             <div class='hero-subtitle'>
-                Estimate final SiO₂ purity from process settings using a clean, fast, and user-friendly prediction interface.
+                Predict silica purity, silica yield, and particle size from process conditions.
+                Choose an acidity-based or alkalinity-based process, enter your conditions, and get instant estimates.
             </div>
         </div>
         """,
@@ -497,274 +521,350 @@ def render_hero() -> None:
     )
 
 
+def render_sidebar() -> Tuple[str, str]:
+    st.sidebar.markdown("## Controls")
 
-def render_model_status(model_loaded: bool) -> None:
-    left, mid, right = st.columns(3)
-    with left:
-        render_metric_card(
-            "App Status",
-            "Ready" if model_loaded else "Unavailable",
-            "Prediction is available" if model_loaded else "Model file is missing",
-        )
-    with mid:
-        render_metric_card(
-            "Prediction Type",
-            "Regression",
-            "Returns predicted final silica purity",
-        )
-    with right:
-        render_metric_card(
-            "Inputs Required",
-            str(len(EXPECTED_COLUMNS)),
-            "Complete all required process fields",
-        )
-
-
-def single_prediction_view(model) -> None:
-    st.markdown("### Single Experiment Simulation")
-    st.markdown("<div class='small-note'>Enter one process configuration and generate a purity estimate instantly.</div>", unsafe_allow_html=True)
-
-    with st.container(border=False):
-        col1, col2 = st.columns(2)
-
-        with col1:
-            temp_c = st.number_input(
-                "Calcination Temp (°C)",
-                min_value=0.0,
-                max_value=1500.0,
-                value=700.0,
-                step=10.0,
-                help="Thermal treatment temperature applied during calcination.",
-            )
-            time_h = st.number_input(
-                "Calcination Time (h)",
-                min_value=0.1,
-                max_value=48.0,
-                value=2.0,
-                step=0.1,
-                help="Duration of calcination in hours.",
-            )
-            atmosphere = st.selectbox(
-                "Calcination Atmosphere",
-                ATMOSPHERE_OPTIONS,
-                index=0,
-                help="Gas or environment used during calcination.",
-            )
-
-        with col2:
-            acid_type = st.selectbox(
-                "Acid Type",
-                ACID_TYPE_OPTIONS,
-                index=0,
-                help="Acid used during leaching or purification.",
-            )
-            acid_concentration = st.number_input(
-                "Acid Concentration (M)",
-                min_value=0.0,
-                max_value=20.0,
-                value=1.0,
-                step=0.1,
-                help="Acid molarity.",
-            )
-            leaching_duration = st.number_input(
-                "Leaching Duration (min)",
-                min_value=1.0,
-                max_value=1440.0,
-                value=60.0,
-                step=5.0,
-                help="Leaching time in minutes.",
-            )
-
-    severity = calculate_process_severity(temp_c, time_h)
-    st.markdown(
-        f"""
-        <div class='warning-box'>
-            <strong>Process summary:</strong> temperature × time = <strong>{severity:,.2f}</strong>.
-            Use this as a quick way to compare treatment intensity across experiments.
-        </div>
-        """,
-        unsafe_allow_html=True,
+    process_type = st.sidebar.radio(
+        "Process type",
+        options=["Acidity-based process", "Alkalinity-based process"],
+        index=0,
     )
 
-    predict_clicked = st.button("Predict Silica Purity", use_container_width=True, type="primary")
+    mode = st.sidebar.radio(
+        "Prediction mode",
+        options=["Single prediction", "Batch prediction"],
+        index=0,
+    )
 
-    if predict_clicked:
-        if model is None:
-            st.error("Model file not found. Put 'best_simple_xgb.pkl' in the same folder as this app.")
-            return
+    config = get_process_config(process_type)
 
-        input_df = build_single_input_df(
-            temp_c=temp_c,
-            time_h=time_h,
-            atmosphere=atmosphere,
-            acid_type=acid_type,
-            acid_concentration=acid_concentration,
-            leaching_duration=leaching_duration,
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("### Required Inputs")
+    for feature in config["features"]:
+        st.sidebar.markdown(f"- {feature}")
+
+    st.sidebar.markdown("---")
+    st.sidebar.caption("Use single prediction for one experiment, or batch prediction for a CSV file.")
+
+    return process_type, mode
+
+
+def render_status(bundle: Optional[dict], process_type: str, mode: str) -> None:
+    c1, c2, c3 = st.columns(3)
+
+    with c1:
+        render_metric_card(
+            "Selected Process",
+            "Acidity" if process_type == "Acidity-based process" else "Alkalinity",
+            "Input fields update automatically",
         )
 
-        errors = validate_inputs(input_df.copy())
-        if errors:
-            for error in errors:
-                st.error(error)
-            return
+    with c2:
+        render_metric_card(
+            "Prediction Mode",
+            "Single" if mode == "Single prediction" else "Batch",
+            "Manual entry" if mode == "Single prediction" else "CSV upload",
+        )
 
-        prediction = float(model.predict(input_df)[0])
-        label, explanation = classify_prediction(prediction)
+    with c3:
+        available = bundle is not None and bool(bundle.get("models"))
+        render_metric_card(
+            "Model Status",
+            "Ready" if available else "Missing",
+            "Models loaded successfully" if available else "Model file was not found",
+        )
 
-        c1, c2, c3 = st.columns([1.4, 1, 1])
-        with c1:
-            render_metric_card(
-                "Predicted Final SiO₂ Purity",
-                f"{prediction:.2f}%",
-                label,
-            )
-        with c2:
-            render_metric_card(
-                "Acid Strategy",
-                acid_type,
-                f"{acid_concentration:.2f} M",
-            )
-        with c3:
-            render_metric_card(
-                "Calcination Window",
-                f"{temp_c:.0f} °C",
-                f"{time_h:.2f} h in {atmosphere}",
-            )
-
+    if bundle is None:
         st.markdown(
-            f"""
-            <div class='insight-box'>
-                <strong>Interpretation:</strong> {explanation}
+            """
+            <div class='error-box'>
+                <strong>Model file not found.</strong> Please place the correct model bundle in the same folder as this app.
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-        summary_df = input_df.copy()
-        summary_df.insert(0, "Predicted Final SiO₂ Purity (wt%)", [round(prediction, 4)])
-        st.markdown("#### Prediction Summary")
-        st.dataframe(summary_df, use_container_width=True, hide_index=True)
 
-        csv_bytes = convert_df_to_csv(summary_df)
+def render_single_inputs(process_type: str) -> pd.DataFrame:
+    st.markdown("### Enter Process Conditions")
+    st.markdown(
+        "<div class='small-note'>Fill in the process settings below to generate predictions.</div>",
+        unsafe_allow_html=True,
+    )
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        calc_temp = st.number_input(
+            "Calcination Temp (°C)",
+            min_value=0.0,
+            max_value=1500.0,
+            value=700.0,
+            step=10.0,
+        )
+        calc_time = st.number_input(
+            "Calcination Time (h)",
+            min_value=0.1,
+            max_value=48.0,
+            value=2.0,
+            step=0.1,
+        )
+
+        if process_type == "Acidity-based process":
+            atmosphere_label = "Calcination Atmosphere"
+        else:
+            atmosphere_label = "Atmosphere"
+
+        atmosphere = st.selectbox(
+            atmosphere_label,
+            options=ATMOSPHERE_OPTIONS,
+            index=0,
+        )
+
+    with col2:
+        if process_type == "Acidity-based process":
+            reagent_type = st.selectbox("Acid Type", options=ACID_TYPE_OPTIONS, index=0)
+            concentration = st.number_input(
+                "Acid Concentration (M)",
+                min_value=0.0,
+                max_value=20.0,
+                value=1.0,
+                step=0.1,
+            )
+            duration = st.number_input(
+                "Leaching Duration (min)",
+                min_value=1.0,
+                max_value=1440.0,
+                value=60.0,
+                step=5.0,
+            )
+
+            return pd.DataFrame(
+                [
+                    {
+                        "Calcination Temp (°C)": calc_temp,
+                        "Calcination Time (h)": calc_time,
+                        "Calcination Atmosphere": atmosphere,
+                        "Acid Type": reagent_type,
+                        "Acid Concentration (M)": concentration,
+                        "Leaching Duration (min)": duration,
+                    }
+                ]
+            )
+
+        reagent_type = st.selectbox("Alkali Type", options=ALKALI_TYPE_OPTIONS, index=0)
+        concentration = st.number_input(
+            "Alkali Conc. (M)",
+            min_value=0.0,
+            max_value=20.0,
+            value=2.0,
+            step=0.1,
+        )
+        duration = st.number_input(
+            "Leach Duration (min)",
+            min_value=1.0,
+            max_value=1440.0,
+            value=120.0,
+            step=5.0,
+        )
+
+        return pd.DataFrame(
+            [
+                {
+                    "Calcination Temp (°C)": calc_temp,
+                    "Calcination Time (h)": calc_time,
+                    "Atmosphere": atmosphere,
+                    "Alkali Type": reagent_type,
+                    "Alkali Conc. (M)": concentration,
+                    "Leach Duration (min)": duration,
+                }
+            ]
+        )
+
+
+def render_predictions(predictions: Dict[str, float]) -> None:
+    st.markdown("### Prediction Results")
+
+    ordered_items = list(predictions.items())
+    cols = st.columns(len(ordered_items)) if ordered_items else []
+
+    for col, (target, value) in zip(cols, ordered_items):
+        with col:
+            render_metric_card(
+                display_target_name(target),
+                format_prediction(target, value),
+                prediction_note(target, value),
+            )
+
+    results_df = pd.DataFrame(
+        [
+            {
+                display_target_name(target): format_prediction(target, value)
+                for target, value in predictions.items()
+            }
+        ]
+    )
+
+    st.markdown("#### Summary")
+    st.dataframe(results_df, use_container_width=True, hide_index=True)
+
+
+def single_prediction_view(bundle: Optional[dict], process_type: str, config: dict) -> None:
+    input_df = render_single_inputs(process_type)
+
+    st.markdown(
+        f"""
+        <div class='status-box'>
+            <strong>Process summary:</strong> calcination intensity = <strong>{input_df.iloc[0]['Calcination Temp (°C)'] * input_df.iloc[0]['Calcination Time (h)']:,.2f}</strong> °C·h.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if st.button("Generate Predictions", use_container_width=True, type="primary"):
+        if bundle is None:
+            st.error(f"Could not find model file: {config['path'].name}")
+            return
+
+        errors = validate_input_df(input_df.copy(), config["features"])
+        if errors:
+            for error in errors:
+                st.error(error)
+            return
+
+        try:
+            predictions = predict_all_targets(bundle, input_df[config["features"]])
+        except Exception as exc:
+            st.error(f"Prediction failed: {exc}")
+            return
+
+        render_predictions(predictions)
+
+        output_df = input_df.copy()
+        for target, value in predictions.items():
+            output_df[target] = round(value, 4)
+
         st.download_button(
-            "Download Prediction as CSV",
-            data=csv_bytes,
-            file_name="silica_purity_prediction.csv",
+            "Download Result CSV",
+            data=df_to_csv_bytes(output_df),
+            file_name=config["result_name"],
             mime="text/csv",
             use_container_width=True,
         )
 
 
-
-def batch_prediction_view(model) -> None:
-    st.markdown("### Batch Prediction Workspace")
+def batch_prediction_view(bundle: Optional[dict], config: dict) -> None:
+    st.markdown("### Batch Prediction")
     st.markdown(
-        "<div class='small-note'>Upload a CSV file with the exact required columns to score multiple experiments at once.</div>",
+        "<div class='small-note'>Upload a CSV file using the required column names. You can download the template below.</div>",
         unsafe_allow_html=True,
     )
 
-    with st.expander("Download template / example file", expanded=True):
-        st.write("Use this example structure when preparing a batch file.")
-        st.dataframe(EXAMPLE_ROWS, use_container_width=True, hide_index=True)
+    with st.expander("Download CSV Template", expanded=True):
+        st.dataframe(config["example"], use_container_width=True, hide_index=True)
         st.download_button(
-            "Download Example CSV",
-            data=example_csv_bytes(),
-            file_name="silica_purity_example_template.csv",
+            "Download Template",
+            data=df_to_csv_bytes(config["example"]),
+            file_name=config["template_name"],
             mime="text/csv",
-            use_container_width=False,
         )
 
-    uploaded_file = st.file_uploader(
-        "Upload input CSV",
-        type=["csv"],
-        accept_multiple_files=False,
-        help="The CSV must contain the exact feature names used during training.",
-    )
+    uploaded_file = st.file_uploader("Upload CSV file", type=["csv"])
 
     if uploaded_file is None:
         return
 
     try:
-        batch_df = pd.read_csv(uploaded_file)
+        input_df = pd.read_csv(uploaded_file)
     except Exception as exc:
-        st.error(f"Unable to read the file. Details: {exc}")
+        st.error(f"Could not read uploaded file: {exc}")
         return
 
-    st.markdown("#### Uploaded Preview")
-    st.dataframe(batch_df.head(10), use_container_width=True, hide_index=True)
+    st.markdown("#### Uploaded Data Preview")
+    st.dataframe(input_df.head(10), use_container_width=True, hide_index=True)
 
-    errors = validate_inputs(batch_df.copy())
+    errors = validate_input_df(input_df.copy(), config["features"])
     if errors:
         for error in errors:
             st.error(error)
         return
 
-    if model is None:
-        st.error("Model file not found. Put 'best_simple_xgb.pkl' in the same folder as this app.")
+    if bundle is None:
+        st.error(f"Could not find model file: {config['path'].name}")
         return
 
-    score_clicked = st.button("Run Batch Prediction", use_container_width=True, type="primary")
-    if not score_clicked:
-        return
+    if st.button("Run Batch Prediction", use_container_width=True, type="primary"):
+        output_df = input_df.copy()
 
-    preds = model.predict(batch_df[EXPECTED_COLUMNS]).astype(float)
-    output_df = batch_df.copy()
-    output_df.insert(0, "Predicted Final SiO₂ Purity (wt%)", np.round(preds, 4))
+        try:
+            for target in sorted_targets(bundle):
+                model = bundle["models"][target]
+                output_df[target] = model.predict(input_df[config["features"]])
+        except Exception as exc:
+            st.error(f"Batch prediction failed: {exc}")
+            return
 
-    mean_pred = float(np.mean(preds))
-    min_pred = float(np.min(preds))
-    max_pred = float(np.max(preds))
+        st.markdown("### Batch Results")
 
-    a, b, c = st.columns(3)
-    with a:
-        render_metric_card("Average Predicted Purity", f"{mean_pred:.2f}%", "Mean across uploaded experiments")
-    with b:
-        render_metric_card("Lowest Predicted Purity", f"{min_pred:.2f}%", "Minimum within uploaded batch")
-    with c:
-        render_metric_card("Highest Predicted Purity", f"{max_pred:.2f}%", "Maximum within uploaded batch")
+        numeric_targets = sorted_targets(bundle)
+        cols = st.columns(len(numeric_targets)) if numeric_targets else []
 
-    st.markdown("#### Scored Results")
-    st.dataframe(output_df, use_container_width=True, hide_index=True)
+        for col, target in zip(cols, numeric_targets):
+            with col:
+                avg_value = float(output_df[target].mean())
+                render_metric_card(
+                    f"Avg. {display_target_name(target)}",
+                    format_prediction(target, avg_value),
+                    "Batch average",
+                )
 
-    st.markdown("#### Purity Distribution")
-    hist_df = pd.DataFrame({"Predicted Final SiO₂ Purity (wt%)": preds})
-    st.bar_chart(hist_df.value_counts().sort_index())
+        st.dataframe(output_df, use_container_width=True, hide_index=True)
 
-    st.download_button(
-        "Download Batch Results",
-        data=convert_df_to_csv(output_df),
-        file_name="silica_purity_batch_predictions.csv",
-        mime="text/csv",
-        use_container_width=True,
-    )
+        chart_targets = [target for target in numeric_targets if target in output_df.columns]
+        if chart_targets:
+            st.markdown("#### Prediction Trends")
+            st.line_chart(output_df[chart_targets])
 
+        st.download_button(
+            "Download Predictions CSV",
+            data=df_to_csv_bytes(output_df),
+            file_name=config["result_name"],
+            mime="text/csv",
+            use_container_width=True,
+        )
 
 
 def render_footer() -> None:
     st.markdown(
         """
         <div class='footer-note'>
-            Designed for simple, reliable silica purity estimation from process parameters.
+            Silica Process Predictor — fast estimates for process-driven decision support.
         </div>
         """,
         unsafe_allow_html=True,
     )
 
 
+# ============================================================
+# MAIN APP
+# ============================================================
 def main() -> None:
     inject_css()
-    mode = render_sidebar()
+    process_type, mode = render_sidebar()
+    config = get_process_config(process_type)
+
     render_hero()
 
-    model = load_model(MODEL_PATH)
-    render_model_status(model_loaded=model is not None)
+    bundle = load_bundle(config["path"])
+    render_status(bundle, process_type, mode)
 
-    st.markdown("<div class='section-card'>", unsafe_allow_html=True)
+    st.markdown("<div class='panel'>", unsafe_allow_html=True)
     if mode == "Single prediction":
-        single_prediction_view(model)
+        single_prediction_view(bundle, process_type, config)
     else:
-        batch_prediction_view(model)
+        batch_prediction_view(bundle, config)
     st.markdown("</div>", unsafe_allow_html=True)
+
     render_footer()
 
 
